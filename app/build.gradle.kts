@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.anry.monitor"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.anry.monitor"
