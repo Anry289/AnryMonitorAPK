@@ -105,7 +105,7 @@ class MainActivity : AppCompatActivity() {
     private val animRunnable = object : Runnable {
         override fun run() {
             stageView.tickAnimation()
-            handler.postDelayed(this, 145)
+            handler.postDelayed(this, 33)
         }
     }
 
