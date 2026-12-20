@@ -38,7 +38,7 @@ import kotlin.concurrent.thread
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        private const val ADMOB_BANNER_ID = "ca-app-pub-3940256099942544/6300978111"
+        private const val ADMOB_BANNER_ID = "BANNER_ID_ANDA"
         private const val PREF_NAME = "anry_monitor_prefs_v2"
     }
 
