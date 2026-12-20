@@ -36,7 +36,7 @@ class RgbStageView(context: Context) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        val h = (320 * resources.displayMetrics.density).toInt()
+        val h = (280 * resources.displayMetrics.density).toInt()
         setMeasuredDimension(w, h)
     }
 
@@ -104,7 +104,7 @@ class RgbStageView(context: Context) : View(context) {
             "LAWAS"   -> "LAGU LAWAS (DISKO 80s)"
             else      -> "JOGET SANTUY (MENUNGGU LAGU)"
         }
-        canvas.drawText("FREKUENSI  |  $mood", w / 2f, 24 * dp, textPaint)
+        canvas.drawText("RADAR WAVE  |  $mood", w / 2f, 24 * dp, textPaint)
 
         val bars = 30
         val barAreaLeft = 22 * dp
