@@ -24,10 +24,15 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import com.google.android.gms.ads.AdError
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
+import com.google.android.gms.ads.FullScreenContentCallback
+import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.MobileAds
+import com.google.android.gms.ads.interstitial.InterstitialAd
+import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -38,13 +43,16 @@ import kotlin.concurrent.thread
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        private const val ADMOB_BANNER_ID = "BANNER_ID_ANDA"
+        private const val ADMOB_BANNER_ID = "ca-app-pub-3756356853207336/2258873260"
+        private const val ADMOB_INTERSTITIAL_ID = "ca-app-pub-3756356853207336/2810225967"
         private const val PREF_NAME = "anry_monitor_prefs_v2"
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private var exoPlayer: ExoPlayer? = null
     private var adView: AdView? = null
+    private var interstitialAd: InterstitialAd? = null
+    private var lastInterstitialAt = 0L
     private var toneGen: ToneGenerator? = null
 
     private lateinit var tvHeader: TextView
@@ -111,6 +119,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         loadPrefs()
+        lastInterstitialAt = System.currentTimeMillis()
 
         try { toneGen = ToneGenerator(AudioManager.STREAM_MUSIC, 60) } catch (_: Exception) {}
 
@@ -204,13 +213,15 @@ class MainActivity : AppCompatActivity() {
         root.addView(adContainer)
         setContentView(root)
 
-        MobileAds.initialize(this) {}
-        adView = AdView(this).apply {
-            setAdSize(AdSize.BANNER)
-            adUnitId = ADMOB_BANNER_ID
-        }
-        adContainer.addView(adView)
-        adView?.loadAd(AdRequest.Builder().build())
+        try {
+            MobileAds.initialize(this) { loadInterstitial() }
+            adView = AdView(this).apply {
+                setAdSize(AdSize.BANNER)
+                adUnitId = ADMOB_BANNER_ID
+            }
+            adContainer.addView(adView)
+            adView?.loadAd(AdRequest.Builder().build())
+        } catch (_: Exception) {}
 
         switchTab(0)
         handler.post(animRunnable)
@@ -230,6 +241,41 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
+    }
+
+    private fun loadInterstitial() {
+        try {
+            InterstitialAd.load(
+                this,
+                ADMOB_INTERSTITIAL_ID,
+                AdRequest.Builder().build(),
+                object : InterstitialAdLoadCallback() {
+                    override fun onAdLoaded(ad: InterstitialAd) {
+                        interstitialAd = ad
+                        ad.fullScreenContentCallback = object : FullScreenContentCallback() {
+                            override fun onAdDismissedFullScreenContent() {
+                                interstitialAd = null
+                                loadInterstitial()
+                            }
+                            override fun onAdFailedToShowFullScreenContent(err: AdError) {
+                                interstitialAd = null
+                            }
+                        }
+                    }
+                    override fun onAdFailedToLoad(err: LoadAdError) {
+                        interstitialAd = null
+                    }
+                }
+            )
+        } catch (_: Exception) {}
+    }
+
+    private fun maybeShowInterstitial() {
+        val now = System.currentTimeMillis()
+        if (interstitialAd != null && (now - lastInterstitialAt) >= 120_000L) {
+            lastInterstitialAt = now
+            interstitialAd?.show(this)
+        }
     }
 
     private fun buildMonitorPage(dp: Float) {
@@ -559,6 +605,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun switchTab(idx: Int) {
+        val changed = idx != currentTab
         currentTab = idx
         pageMonitor.visibility = if (idx == 0) View.VISIBLE else View.GONE
         pageMusic.visibility = if (idx == 1) View.VISIBLE else View.GONE
@@ -578,6 +625,7 @@ class MainActivity : AppCompatActivity() {
                 b.setTextColor(Color.WHITE)
             }
         }
+        if (changed) maybeShowInterstitial()
     }
 
     private fun makeNeonBox(bgHex: String, borderHex: String, radiusDp: Float, dp: Float) =
