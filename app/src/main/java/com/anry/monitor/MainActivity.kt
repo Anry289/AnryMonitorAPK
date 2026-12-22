@@ -10,6 +10,7 @@ import android.media.ToneGenerator
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -57,6 +58,8 @@ class MainActivity : AppCompatActivity() {
     private var interstitialAd: InterstitialAd? = null
     private var lastInterstitialAt = 0L
     private var toneGen: ToneGenerator? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
 
     private lateinit var tvHeader: TextView
     private lateinit var tvMiniPlayer: TextView
@@ -71,12 +74,14 @@ class MainActivity : AppCompatActivity() {
 
     // Radar Indodax Views
     private lateinit var tvRadarInfo: TextView
+    private lateinit var tvAdviceBody: TextView
     private lateinit var radarPosLayout: LinearLayout
     private lateinit var radarListLayout: LinearLayout
     private val modeBtns = mutableListOf<Button>()
     private val filterBtns = mutableListOf<Button>()
     private var radarScanning = false
     private var lastScanAt = 0L
+    private var lastSpeechSummary = "Belum ada hasil scan market Indodax. Tekan tombol Scan terlebih dahulu."
 
     // Google & AI Views
     private lateinit var wvGoogle: WebView
@@ -96,8 +101,17 @@ class MainActivity : AppCompatActivity() {
     private var minVolIdr = 1_500_000_000.0
     private var autoRefreshSec = 60
     private var soundAlert = true
+    private var autoVoiceOnScan = true
     private var geminiApiKey = ""
     private var indodaxPosJson = "[]"
+
+    private val memeCoins = setOf(
+        "PEPE", "SHIB", "DOGE", "FLOKI", "BONK", "WIF", "FARTCOIN",
+        "JELLYJELLY", "TRUMP", "PENGU", "MEME", "BABYDOGE", "PNUT", "BOME", "POPCAT", "NEIRO", "TURBO"
+    )
+    private val bluechipCoins = setOf(
+        "BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE", "LINK", "AVAX", "TRX", "TON", "SUI"
+    )
 
     private val pickLocalMp3 = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -124,7 +138,7 @@ class MainActivity : AppCompatActivity() {
             if (autoRefreshSec > 0 && !radarScanning) {
                 val now = System.currentTimeMillis()
                 if (now - lastScanAt >= autoRefreshSec * 1000L) {
-                    scanIndodaxMarket()
+                    scanIndodaxMarket(manualTrigger = false)
                 }
             }
             handler.postDelayed(this, 10_000)
@@ -137,6 +151,18 @@ class MainActivity : AppCompatActivity() {
         lastInterstitialAt = System.currentTimeMillis()
 
         try { toneGen = ToneGenerator(AudioManager.STREAM_MUSIC, 65) } catch (_: Exception) {}
+
+        // Inisialisasi Suara Bahasa Indonesia (Text-to-Speech)
+        tts = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                val res = tts?.setLanguage(Locale("id", "ID"))
+                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    tts?.setLanguage(Locale.getDefault())
+                }
+                tts?.setSpeechRate(0.95f)
+                ttsReady = true
+            }
+        }
 
         exoPlayer = ExoPlayer.Builder(this).build().apply {
             addListener(object : Player.Listener {
@@ -181,7 +207,6 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(tvHeader)
         topBar.addView(tvMiniPlayer)
 
-        // 4 Tab Utama + Tombol Pengaturan Cepat
         val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val tabLabels = listOf("📈 Radar", "🎵 Musik", "🔍 Google", "🤖 AI")
         tabLabels.forEachIndexed { idx, lbl ->
@@ -254,7 +279,7 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {}
 
         switchTab(0)
-        scanIndodaxMarket()
+        scanIndodaxMarket(manualTrigger = false)
         handler.post(animRunnable)
         handler.postDelayed(autoRadarRunnable, 10_000)
 
@@ -272,6 +297,20 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
+    }
+
+    private fun speakAdvice(text: String) {
+        if (!ttsReady) {
+            Toast.makeText(this, "Suara sedang disiapkan...", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "radar_${System.currentTimeMillis()}")
+        } catch (_: Exception) {}
+    }
+
+    private fun stopSpeech() {
+        try { tts?.stop() } catch (_: Exception) {}
     }
 
     private fun loadInterstitial() {
@@ -304,7 +343,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ================= TAB 1: RADAR CRYPTO INDODAX BANG ARIE =================
+    // ================= TAB 1: RADAR, SARAN, BERITA & RESIKO =================
     private fun buildRadarPage(dp: Float) {
         pageRadar = ScrollView(this)
         val col = LinearLayout(this).apply {
@@ -313,7 +352,6 @@ class MainActivity : AppCompatActivity() {
             setPadding(p, p, p, p)
         }
 
-        // Panel Pilihan Trading & Kategori Koin
         val ctrlCard = makeCard("#11162E", "#00E5FF", dp)
         ctrlCard.addView(makeMono("#FFE600", 11.5f).apply {
             text = "PILIHAN TRADING (TIMEFRAME & STRATEGI)"
@@ -326,13 +364,10 @@ class MainActivity : AppCompatActivity() {
         val modes = listOf("⚡Scalp 15m" to "SCALP", "📊Swing 1J" to "SWING", "🚀Tren 4J" to "TREND")
         modes.forEach { (lbl, key) ->
             val b = makePillBtn(lbl, "#182040", "#FFFFFF", dp) {
-                tradingMode = key
-                savePrefs()
-                refreshFilterStyles(dp)
-                scanIndodaxMarket()
+                tradingMode = key; savePrefs(); refreshFilterStyles(dp)
+                scanIndodaxMarket(manualTrigger = true)
             }
-            modeBtns.add(b)
-            modeRow.addView(b)
+            modeBtns.add(b); modeRow.addView(b)
         }
         ctrlCard.addView(modeRow)
 
@@ -343,42 +378,58 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, (4 * dp).toInt(), 0, (4 * dp).toInt())
         }
-        val f1 = listOf("🔥Terlikuid" to "LIQUID", "🟢Potensi Beli" to "POTENTIAL")
-        f1.forEach { (lbl, key) ->
+        listOf("🔥Terlikuid" to "LIQUID", "🟢Potensi Beli" to "POTENTIAL").forEach { (lbl, key) ->
             val b = makePillBtn(lbl, "#182040", "#FFFFFF", dp) {
-                coinFilter = key; refreshFilterStyles(dp); scanIndodaxMarket()
+                coinFilter = key; refreshFilterStyles(dp); scanIndodaxMarket(manualTrigger = true)
             }
-            filterBtns.add(b)
-            fRow1.addView(b)
+            filterBtns.add(b); fRow1.addView(b)
         }
         val fRow2 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 0, 0, (6 * dp).toInt())
         }
-        val f2 = listOf("💎Bluechip" to "BLUECHIP", "🚀Top Gainers" to "GAINERS")
-        f2.forEach { (lbl, key) ->
+        listOf("💎Bluechip" to "BLUECHIP", "🚀Top Gainers" to "GAINERS").forEach { (lbl, key) ->
             val b = makePillBtn(lbl, "#182040", "#FFFFFF", dp) {
-                coinFilter = key; refreshFilterStyles(dp); scanIndodaxMarket()
+                coinFilter = key; refreshFilterStyles(dp); scanIndodaxMarket(manualTrigger = true)
             }
-            filterBtns.add(b)
-            fRow2.addView(b)
+            filterBtns.add(b); fRow2.addView(b)
         }
-        ctrlCard.addView(fRow1)
-        ctrlCard.addView(fRow2)
+        ctrlCard.addView(fRow1); ctrlCard.addView(fRow2)
 
         val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        actionRow.addView(makePillBtn("🔄 Scan", "#00E5FF", "#070913", dp) { scanIndodaxMarket() })
+        actionRow.addView(makePillBtn("🔄 Scan", "#00E5FF", "#070913", dp) { scanIndodaxMarket(manualTrigger = true) })
         actionRow.addView(makePillBtn("🔎 Cek Koin", "#FFE600", "#070913", dp) { openSingleCoinCheckDialog() })
         actionRow.addView(makePillBtn("➕ Catat Beli", "#00FF88", "#070913", dp) { openAddIndodaxPosDialog("", 0.0) })
         actionRow.addView(makePillBtn("⚙️ Atur", "#D946EF", "#FFFFFF", dp) { openSettingsDialog() })
         ctrlCard.addView(actionRow)
 
         tvRadarInfo = makeMono("#9CA3AF", 11f).apply {
-            text = "Data resmi Indodax • Analisa teknikal, bukan jaminan profit."
+            text = "Data resmi Indodax • Analisa teknikal & berita, bukan jaminan profit."
             setPadding(0, (6 * dp).toInt(), 0, 0)
         }
         ctrlCard.addView(tvRadarInfo)
         col.addView(ctrlCard)
+
+        // PANEL SARAN, KOIN BERMASALAH & PENJELASAN RESIKO (TEKS + SUARA)
+        val adviceCard = makeCard("#121A2B", "#00FF88", dp).apply {
+            (layoutParams as LinearLayout.LayoutParams).topMargin = (8 * dp).toInt()
+        }
+        adviceCard.addView(makeMono("#00FF88", 12.5f).apply {
+            text = "🧠 SARAN, BERITA & RESIKO (TEKS + SUARA)"
+        })
+        val voiceRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, (5 * dp).toInt(), 0, (6 * dp).toInt())
+        }
+        voiceRow.addView(makePillBtn("🔊 Bacakan Saran", "#00FF88", "#070913", dp) { speakAdvice(lastSpeechSummary) })
+        voiceRow.addView(makePillBtn("🔇 Stop Suara", "#FF3B5C", "#FFFFFF", dp) { stopSpeech() })
+        adviceCard.addView(voiceRow)
+
+        tvAdviceBody = makeMono("#E5E7EB", 11.5f).apply {
+            text = "Menunggu hasil scan untuk memeriksa berita koin bermasalah, saran koin sehat, dan penjelasannya..."
+        }
+        adviceCard.addView(tvAdviceBody)
+        col.addView(adviceCard)
 
         radarPosLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -416,7 +467,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun getTfParams(): Triple<String, Int, Int> {
-        // (tf_param, fastEma, slowEma)
         return when (tradingMode) {
             "SCALP" -> Triple("15", 5, 13)
             "TREND" -> Triple("240", 9, 21)
@@ -432,11 +482,82 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun scanIndodaxMarket() {
+    private fun fetchCoinNewsRisk(coin: String): Triple<String, String, List<String>> {
+        // Returns: (status "NEGATIF"|"POSITIF"|"NETRAL", ringkasan alasan, list judul berita)
+        val q = URLEncoder.encode("$coin crypto", "UTF-8")
+        val urls = listOf(
+            "https://news.google.com/rss/search?q=$q&hl=id&gl=ID&ceid=ID:id",
+            "https://news.google.com/rss/search?q=$q&hl=en-US&gl=US&ceid=US:en"
+        )
+        val negKeywords = mapOf(
+            "lawsuit" to "gugatan hukum", "sue" to "tuntutan hukum", "court" to "sengketa pengadilan",
+            "tax" to "isu pajak", "estate" to "pelepasan warisan", "unlock" to "jadwal token unlock besar",
+            "hack" to "isu peretasan", "exploit" to "celah keamanan", "delist" to "ancaman delisting",
+            "plunge" to "tekanan jual tajam", "crash" to "kejatuhan harga", "drop" to "penurunan tajam",
+            "dump" to "aksi jual besar", "bankrupt" to "kebangkrutan", "scam" to "indikasi penipuan",
+            "fraud" to "kecurangan", "anjlok" to "penurunan tajam", "gugatan" to "gugatan hukum",
+            "sidang" to "proses sidang", "peretasan" to "isu peretasan", "sengketa" to "sengketa"
+        )
+        val posKeywords = listOf(
+            "surge", "rally", "etf", "partnership", "upgrade", "launch",
+            "approve", "adoption", "breakout", "bullish", "naik", "menguat", "rebound", "adopsi"
+        )
+
+        val titles = mutableListOf<String>()
+        val reasons = mutableSetOf<String>()
+        var negScore = 0
+        var posScore = 0
+
+        for (u in urls) {
+            val xml = httpGet(u) ?: continue
+            val matches = Regex("<item>.*?<title>(.*?)</title>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)).findAll(xml)
+            for (m in matches) {
+                val t = m.groupValues[1]
+                    .replace("<![CDATA[", "").replace("]]>", "")
+                    .replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'")
+                    .trim()
+                if (t.isNotEmpty() && t !in titles) {
+                    titles.add(t)
+                    val tl = t.lowercase()
+                    for ((kw, indoReason) in negKeywords) {
+                        if (kw in tl) { negScore++; reasons.add(indoReason) }
+                    }
+                    if (posKeywords.any { it in tl }) posScore++
+                }
+                if (titles.size >= 4) break
+            }
+            if (titles.size >= 4) break
+        }
+
+        val status = when {
+            negScore > 0 && negScore >= posScore -> "NEGATIF"
+            posScore > negScore -> "POSITIF"
+            else -> "NETRAL"
+        }
+        val reasonTxt = if (reasons.isNotEmpty()) reasons.take(3).joinToString(", ") else "tidak ada isu negatif menonjol"
+        return Triple(status, reasonTxt, titles.take(2))
+    }
+
+    private fun buildRiskProfile(coin: String, rsi: Double, chg24: Double, vol: Double, spread: Double, newsStatus: String): String {
+        val tags = mutableListOf<String>()
+        if (coin in memeCoins) tags.add("KOIN MEME (Volatilitas Ekstrem, bisa naik/turun mendadak 20-50%)")
+        if (newsStatus == "NEGATIF") tags.add("ADA BERITA NEGATIF")
+        if (chg24 <= -10.0) tags.add("Jatuh tajam 24 jam (jangan asal tangkap pisau jatuh)")
+        if (rsi >= 68.0) tags.add("Sudah jenuh beli / rawan koreksi pucuk")
+        if (spread > 0.8) tags.add("Spread lebar (${String.format(Locale.US, "%.2f%%", spread)})")
+        if (vol < 2_000_000_000.0) tags.add("Volume relatif tipis")
+        if (tags.isEmpty()) {
+            return if (coin in bluechipCoins) "Resiko Relatif Terukur (Bluechip likuid, tetap jaga Stop Loss)"
+                   else "Resiko Menengah (Tetap wajib pasang batas Stop Loss)"
+        }
+        return tags.joinToString(" • ")
+    }
+
+    private fun scanIndodaxMarket(manualTrigger: Boolean) {
         if (radarScanning) return
         radarScanning = true
         lastScanAt = System.currentTimeMillis()
-        tvRadarInfo.text = "Memindai Indodax ($tradingMode • $coinFilter)..."
+        tvRadarInfo.text = "Memindai market Indodax & memeriksa berita koin..."
 
         thread {
             val dp = resources.displayMetrics.density
@@ -444,6 +565,11 @@ class MainActivity : AppCompatActivity() {
             var tickersObj: JSONObject? = null
             var errMsg = ""
             val (tfParam, fastP, slowP) = getTfParams()
+
+            val adviceTextSb = StringBuilder()
+            val speechSb = StringBuilder()
+            var urgentTpSlHit = false
+            val urgentSpeechSb = StringBuilder()
 
             try {
                 val sumRaw = httpGet("https://indodax.com/api/summaries")
@@ -454,9 +580,12 @@ class MainActivity : AppCompatActivity() {
                     tickersObj = sumJson.optJSONObject("tickers")
                     val p24 = sumJson.optJSONObject("prices_24h")
                     val skip = setOf("usdt", "usdc", "dai", "busd", "tusd", "idk")
-                    val bluechips = setOf("btc", "eth", "sol", "bnb", "xrp", "ada", "doge", "link", "avax", "trx", "ton", "sui")
 
-                    data class Cand(val pair: String, val coin: String, val last: Double, val high: Double, val low: Double, val vol: Double, val chg24: Double, val pos24: Double)
+                    data class Cand(
+                        val pair: String, val coin: String, val last: Double,
+                        val high: Double, val low: Double, val vol: Double,
+                        val chg24: Double, val pos24: Double, val spread: Double
+                    )
                     val candList = mutableListOf<Cand>()
 
                     if (tickersObj != null) {
@@ -466,7 +595,7 @@ class MainActivity : AppCompatActivity() {
                             if (!pair.endsWith("_idr")) continue
                             val coin = pair.removeSuffix("_idr")
                             if (coin in skip) continue
-                            if (coinFilter == "BLUECHIP" && coin !in bluechips) continue
+                            if (coinFilter == "BLUECHIP" && coin.uppercase() !in bluechipCoins) continue
 
                             val info = tickersObj.optJSONObject(pair) ?: continue
                             val last = info.optString("last", "0").toDoubleOrNull() ?: 0.0
@@ -484,15 +613,12 @@ class MainActivity : AppCompatActivity() {
                             val old24 = p24?.optString(pair.replace("_", ""), last.toString())?.toDoubleOrNull() ?: last
                             val chg24 = if (old24 > 0.0) (last - old24) / old24 * 100.0 else 0.0
                             val pos24 = if (high > low) (last - low) / (high - low) * 100.0 else 50.0
-                            candList.add(Cand(pair, coin.uppercase(), last, high, low, vol, chg24, pos24))
+                            candList.add(Cand(pair, coin.uppercase(), last, high, low, vol, chg24, pos24, spread))
                         }
                     }
 
-                    if (coinFilter == "GAINERS") {
-                        candList.sortByDescending { it.chg24 }
-                    } else {
-                        candList.sortByDescending { it.vol }
-                    }
+                    if (coinFilter == "GAINERS") candList.sortByDescending { it.chg24 }
+                    else candList.sortByDescending { it.vol }
 
                     val targetLimit = if (coinFilter == "POTENTIAL") 18 else 12
                     val topCands = candList.take(targetLimit)
@@ -513,17 +639,11 @@ class MainActivity : AppCompatActivity() {
                         var score = 0
                         val buyRsiCut = if (tradingMode == "SCALP") 32.0 else 36.0
                         if (rsi <= buyRsiCut && c.pos24 <= 40.0) {
-                            sig = "AREA BELI"
-                            sigHex = "#00FF88"
-                            score = 3
+                            sig = "AREA BELI"; sigHex = "#00FF88"; score = 3
                         } else if ((prevF <= prevS && emaF > emaS && rsi < 62.0) || (emaF > emaS && rsi in 42.0..58.0 && c.chg24 > 0.5)) {
-                            sig = "TREN NAIK"
-                            sigHex = "#00E5FF"
-                            score = 2
+                            sig = "TREN NAIK"; sigHex = "#00E5FF"; score = 2
                         } else if (rsi >= 68.0 || c.pos24 >= 90.0) {
-                            sig = "AREA JUAL"
-                            sigHex = "#FF3B5C"
-                            score = 1
+                            sig = "AREA JUAL"; sigHex = "#FF3B5C"; score = 1
                         }
 
                         if (coinFilter == "POTENTIAL" && score < 2) continue
@@ -531,15 +651,103 @@ class MainActivity : AppCompatActivity() {
                         rows.add(
                             mapOf(
                                 "pair" to c.pair, "coin" to c.coin, "last" to c.last,
-                                "high" to c.high, "low" to c.low,
-                                "chg24" to c.chg24, "rsi" to rsi, "sig" to sig,
-                                "hex" to sigHex, "score" to score, "pos24" to c.pos24
+                                "high" to c.high, "low" to c.low, "vol" to c.vol,
+                                "spread" to c.spread, "chg24" to c.chg24, "rsi" to rsi,
+                                "sig" to sig, "hex" to sigHex, "score" to score, "pos24" to c.pos24
                             )
                         )
                     }
                     if (coinFilter != "GAINERS") {
                         rows.sortWith(compareByDescending<Map<String, Any>> { it["score"] as Int }
                             .thenBy { abs(50.0 - (it["rsi"] as Double)) })
+                    }
+
+                    // 1. Cek Berita & Resiko untuk Posisi Koin User (misal ONDO)
+                    val posArr = try { JSONArray(indodaxPosJson) } catch (_: Exception) { JSONArray() }
+                    val userCoins = mutableSetOf<String>()
+                    for (i in 0 until posArr.length()) {
+                        val p = posArr.getJSONObject(i)
+                        val uc = p.optString("coin").uppercase()
+                        val pair = p.optString("pair")
+                        val buyP = p.optDouble("buy", 0.0)
+                        val tp = p.optDouble("tp", 5.0)
+                        val sl = p.optDouble("sl", 3.0)
+                        val cur = tickersObj?.optJSONObject(pair)?.optString("last", "0")?.toDoubleOrNull() ?: 0.0
+                        if (uc.isNotEmpty()) userCoins.add(uc)
+                        if (cur > 0 && buyP > 0) {
+                            val pnl = (cur - buyP) / buyP * 100.0
+                            if (pnl >= tp) {
+                                urgentTpSlHit = true
+                                urgentSpeechSb.append("Perhatian Bang Arie! Koin $uc sudah mencapai target untung sebesar ${String.format(Locale.US, "%.1f", pnl)} persen. Silakan pertimbangkan ambil profit. ")
+                            } else if (pnl <= -sl) {
+                                urgentTpSlHit = true
+                                urgentSpeechSb.append("Peringatan! Koin $uc menyentuh batas rugi minus ${String.format(Locale.US, "%.1f", abs(pnl))} persen. ")
+                            }
+                        }
+                    }
+
+                    if (userCoins.isNotEmpty()) {
+                        adviceTextSb.append("⚠️ PANTAUAN BERITA POSISI ANDA:\n")
+                        for (uc in userCoins.take(3)) {
+                            val (nStatus, nReason, headlines) = fetchCoinNewsRisk(uc)
+                            if (nStatus == "NEGATIF") {
+                                adviceTextSb.append("• $uc [WASPADA BERITA NEGATIF]: Terdeteksi $nReason.\n")
+                                headlines.firstOrNull()?.let { adviceTextSb.append("  Berita: \"${it.take(68)}...\"\n") }
+                                adviceTextSb.append("  Saran & Resiko: Jangan terburu-buru tambah modal sebelum isu mereda. Jika harga jebol batas support, resiko turun lebih dalam.\n")
+                                speechSb.append("Peringatan untuk koin $uc milik Anda. Saat ini terdeteksi berita negatif berupa $nReason. Sebaiknya jangan terburu-buru menambah modal sebelum tren membaik, dan tetap waspadai risiko penurunan lanjutan. ")
+                            } else if (nStatus == "POSITIF") {
+                                adviceTextSb.append("• $uc [BERITA POSITIF]: Terdeteksi sentimen bagus. Tetap jaga target TP/SL.\n")
+                                speechSb.append("Berita untuk koin $uc terlihat cukup positif, namun tetap disiplin jaga target jual dan batas rugi Anda. ")
+                            } else {
+                                adviceTextSb.append("• $uc [BERITA NETRAL]: Tidak ada isu besar terdeteksi. Pantau pergerakan Bitcoin.\n")
+                                speechSb.append("Berita untuk koin $uc terpantau netral. ")
+                            }
+                        }
+                    }
+
+                    // 2. Pilih Kandidat Koin Teknikal Bagus & Cek Berita + Resiko
+                    val candidates = rows.filter { (it["score"] as Int) >= 2 }
+                    val bestSafe = candidates.firstOrNull { (it["coin"] as String) !in memeCoins } ?: candidates.firstOrNull()
+
+                    if (bestSafe != null) {
+                        val bc = bestSafe["coin"] as String
+                        val bp = bestSafe["last"] as Double
+                        val brsi = bestSafe["rsi"] as Double
+                        val bsig = bestSafe["sig"] as String
+                        val bvol = bestSafe["vol"] as Double
+                        val bspr = bestSafe["spread"] as Double
+                        val bchg = bestSafe["chg24"] as Double
+                        val (bNews, bReason, _) = fetchCoinNewsRisk(bc)
+                        val riskTxt = buildRiskProfile(bc, brsi, bchg, bvol, bspr, bNews)
+
+                        adviceTextSb.append("\n💡 KOIN POTENSIAL TERPILIH SAAT INI:\n")
+                        adviceTextSb.append("• $bc (Rp ${fmtRp(bp)}) -> Status: $bsig | RSI: ${brsi.roundToInt()}\n")
+                        adviceTextSb.append("• Berita: $bNews ($bReason)\n")
+                        adviceTextSb.append("• Resiko: $riskTxt\n")
+
+                        if (bNews == "NEGATIF") {
+                            adviceTextSb.append("• Saran: Tahan dulu! Teknikal menarik tapi ada berita negatif.\n")
+                            speechSb.append("Kandidat teratas $bc sedang di $bsig, tetapi terdeteksi berita negatif $bReason, jadi sebaiknya tahan dulu dan waspadai resikonya. ")
+                        } else if (bc in memeCoins) {
+                            adviceTextSb.append("• Saran: $bc adalah koin meme. Bisa dipakai modal kecil saja dengan Stop Loss ketat!\n")
+                            speechSb.append("Koin yang sedang di posisi $bsig adalah $bc di harga ${bp.roundToInt()} rupiah. Namun hati-hati, $bc adalah koin meme dengan risiko fluktuasi ekstrem. Gunakan modal kecil saja dan wajib pasang batas rugi ketat. ")
+                        } else {
+                            adviceTextSb.append("• Saran: Kondisi teknikal sehat (vol Rp ${fmtRp(bvol)}). Tetap gunakan uang dingin & Stop Loss!\n")
+                            speechSb.append("Koin yang secara teknikal paling menarik saat ini adalah $bc dengan status $bsig, RSI ${brsi.roundToInt()}, di harga ${bp.roundToInt()} rupiah, dan berita terpantau $bNews. Ingat, ini bukan jaminan pasti untung, tetap gunakan uang dingin dan pasang batas rugi. ")
+                        }
+                    } else {
+                        adviceTextSb.append("\n💡 KOIN POTENSIAL:\n• Belum ada koin yang masuk zona beli sehat saat ini. Lebih aman menunggu (Wait & See) daripada memaksakan beli di harga nanggung.\n")
+                        speechSb.append("Saat ini belum ada koin dengan sinyal beli yang benar-benar sehat. Lebih baik menunggu peluang yang lebih aman daripada memaksakan masuk pasar. ")
+                    }
+
+                    // 3. Tandai koin berisiko tinggi (meme / jatuh tajam) di daftar
+                    val riskyInList = rows.filter {
+                        val cn = it["coin"] as String
+                        val ch = it["chg24"] as Double
+                        cn in memeCoins || ch <= -10.0
+                    }.map { it["coin"] as String }
+                    if (riskyInList.isNotEmpty()) {
+                        adviceTextSb.append("\n🔥 KOIN RESIKO TINGGI DI DAFTAR: ${riskyInList.joinToString(", ")} (volatil / pergerakan liar).")
                     }
                 }
             } catch (e: Exception) {
@@ -554,11 +762,9 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val (tpSug, slSug) = getDefaultTpSl()
-                tvRadarInfo.text = if (rows.isEmpty() && coinFilter == "POTENTIAL") {
-                    "Belum ada koin masuk AREA BELI saat ini (coba mode Terlikuid / Cek Koin)."
-                } else {
-                    "Mode $tradingMode (${tfParam}m) • TP:${tpSug}% SL:${slSug}% • ${rows.size} koin"
-                }
+                tvRadarInfo.text = "Mode $tradingMode (${tfParam}m) • TP:${tpSug}% SL:${slSug}% • ${rows.size} koin"
+                tvAdviceBody.text = adviceTextSb.toString().trim()
+                lastSpeechSummary = speechSb.toString().trim()
 
                 // Render Posisi Beli Bang Arie
                 radarPosLayout.removeAllViews()
@@ -566,12 +772,9 @@ class MainActivity : AppCompatActivity() {
                 var triggerTone = false
                 if (posArr.length() > 0 && tickersObj != null) {
                     val pCard = makeCard("#17132B", "#D946EF", dp)
-                    val headRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                    headRow.addView(makeMono("#D946EF", 12.5f).apply {
+                    pCard.addView(makeMono("#D946EF", 12.5f).apply {
                         text = "POSISI SAYA (KETUK UTK HAPUS)"
-                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     })
-                    pCard.addView(headRow)
 
                     for (i in 0 until posArr.length()) {
                         val p = posArr.getJSONObject(i)
@@ -613,18 +816,19 @@ class MainActivity : AppCompatActivity() {
                     val rsi = r["rsi"] as Double
                     val sig = r["sig"] as String
                     val hex = r["hex"] as String
+                    val riskTag = if (coin in memeCoins) " [MEME!]" else if (coin in bluechipCoins) " [BLUECHIP]" else ""
                     if (sig == "AREA BELI" || sig == "TREN NAIK") triggerTone = true
 
                     val rowCard = makeCard("#11162E", hex, dp).apply {
                         (layoutParams as LinearLayout.LayoutParams).bottomMargin = (6 * dp).toInt()
-                        setOnClickListener { openAddIndodaxPosDialog(coin, last) }
+                        setOnClickListener { openCoinDetailAction(coin, last, sig, rsi, chg, low, high) }
                     }
                     rowCard.addView(makeMono(hex, 13f).apply {
-                        text = String.format(Locale.US, "%-5s  Rp %-10s  |  %s", coin, fmtRp(last), sig)
+                        text = String.format(Locale.US, "%-5s Rp %-9s | %s%s", coin, fmtRp(last), sig, riskTag)
                     })
                     val chgTxt = String.format(Locale.US, "%+.1f%%", chg)
                     rowCard.addView(makeMono("#9CA3AF", 11f).apply {
-                        text = "24J: $chgTxt | RSI:${rsi.roundToInt()} | Low:${fmtRp(low)} High:${fmtRp(high)}"
+                        text = "24J: $chgTxt | RSI:${rsi.roundToInt()} | Ketuk utk Berita & Catat"
                     })
                     radarListLayout.addView(rowCard)
                 }
@@ -633,25 +837,57 @@ class MainActivity : AppCompatActivity() {
                 if (triggerTone && soundAlert) {
                     try { toneGen?.startTone(ToneGenerator.TONE_PROP_BEEP, 220) } catch (_: Exception) {}
                 }
+                if (autoVoiceOnScan) {
+                    if (manualTrigger) {
+                        speakAdvice(lastSpeechSummary)
+                    } else if (urgentTpSlHit) {
+                        speakAdvice(urgentSpeechSb.toString())
+                    }
+                }
+            }
+        }
+    }
+
+    private fun openCoinDetailAction(coin: String, price: Double, sig: String, rsi: Double, chg: Double, low: Double, high: Double) {
+        Toast.makeText(this, "Mengecek berita & resiko $coin...", Toast.LENGTH_SHORT).show()
+        thread {
+            val (nStatus, nReason, headlines) = fetchCoinNewsRisk(coin)
+            val riskDesc = buildRiskProfile(coin, rsi, chg, 2_000_000_000.0, 0.2, nStatus)
+            val newsBlock = if (headlines.isNotEmpty()) headlines.joinToString("\n• ", prefix = "• ") else "Tidak ada berita menonjol."
+            val fullMsg = "Harga: Rp ${fmtRp(price)} | Sinyal: $sig\n" +
+                          "RSI-14: ${rsi.roundToInt()} | Low: ${fmtRp(low)} | High: ${fmtRp(high)}\n\n" +
+                          "Status Berita: $nStatus ($nReason)\n$newsBlock\n\n" +
+                          "Analisa Resiko:\n$riskDesc"
+            val spoken = "Analisa koin $coin di harga ${price.roundToInt()} rupiah. Sinyal saat ini $sig dengan RSI ${rsi.roundToInt()}. Status berita $nStatus, $nReason. Catatan resiko: $riskDesc."
+
+            handler.post {
+                AlertDialog.Builder(this)
+                    .setTitle("Detail & Berita $coin")
+                    .setMessage(fullMsg)
+                    .setPositiveButton("Catat Beli") { _, _ -> openAddIndodaxPosDialog(coin, price) }
+                    .setNeutralButton("🔊 Bacakan") { _, _ -> speakAdvice(spoken) }
+                    .setNegativeButton("Tutup", null)
+                    .show()
             }
         }
     }
 
     private fun openSingleCoinCheckDialog() {
-        val input = EditText(this).apply { hint = "Ketik simbol koin (misal: BTC, DOGE, PEPE, VRSC)" }
+        val input = EditText(this).apply { hint = "Ketik simbol koin (misal: ONDO, BTC, DOGE, PEPE)" }
         AlertDialog.Builder(this)
-            .setTitle("Cek Analisa Koin Bebas di Indodax")
+            .setTitle("Cek Analisa, Berita & Resiko Koin")
             .setView(input)
             .setPositiveButton("Analisa") { _, _ ->
-                val sym = input.text.toString().trim().lowercase()
+                val sym = input.text.toString().trim().uppercase()
                 if (sym.isEmpty()) return@setPositiveButton
-                tvRadarInfo.text = "Menganalisa ${sym.uppercase()}_IDR..."
+                tvRadarInfo.text = "Menganalisa & cek berita ${sym}_IDR..."
                 thread {
                     val (tfParam, fastP, slowP) = getTfParams()
-                    var msg = "Koin ${sym.uppercase()} tidak ditemukan di pasar IDR Indodax."
+                    var msg = "Koin $sym tidak ditemukan di pasar IDR Indodax."
+                    var spoken = "Koin $sym tidak ditemukan."
                     var lastPrice = 0.0
                     try {
-                        val raw = httpGet("https://indodax.com/api/ticker/${sym}_idr")
+                        val raw = httpGet("https://indodax.com/api/ticker/${sym.lowercase()}_idr")
                         if (raw != null) {
                             val tk = JSONObject(raw).optJSONObject("ticker")
                             if (tk != null) {
@@ -666,35 +902,40 @@ class MainActivity : AppCompatActivity() {
 
                                 val nowSec = System.currentTimeMillis() / 1000L
                                 val frmSec = nowSec - (tfParam.toLong() * 60L * 80L)
-                                val closes = fetchIndodaxCandles("${sym}_idr", tfParam, frmSec, nowSec)
+                                val closes = fetchIndodaxCandles("${sym.lowercase()}_idr", tfParam, frmSec, nowSec)
                                 val rsi = if (closes.size >= 15) calcRsi(closes, 14) else 50.0
                                 val emaF = calcEma(closes, fastP)
                                 val emaS = calcEma(closes, slowP)
 
+                                val (nStatus, nReason, headlines) = fetchCoinNewsRisk(sym)
+                                val riskTxt = buildRiskProfile(sym, rsi, 0.0, vol, spread, nStatus)
+
                                 val saran = when {
-                                    rsi <= 35.0 && pos24 <= 40.0 -> "AREA BELI (Jenuh jual dekat support)"
-                                    emaF > emaS && rsi < 62.0    -> "TREN NAIK (Momentum positif)"
-                                    rsi >= 68.0 || pos24 >= 90.0 -> "AREA JUAL / TAKE PROFIT (Sudah tinggi)"
-                                    else                         -> "NETRAL / TUNGGU KONFIRMASI"
+                                    nStatus == "NEGATIF"          -> "WASPADA! Ada berita negatif ($nReason). Sebaiknya tahan dulu."
+                                    rsi <= 35.0 && pos24 <= 40.0  -> "AREA BELI (Jenuh jual dekat support)"
+                                    emaF > emaS && rsi < 62.0     -> "TREN NAIK (Momentum positif)"
+                                    rsi >= 68.0 || pos24 >= 90.0  -> "AREA JUAL / TAKE PROFIT (Sudah tinggi)"
+                                    else                          -> "NETRAL / TUNGGU KONFIRMASI"
                                 }
-                                msg = "Harga Sekarang : Rp ${fmtRp(lastPrice)}\n" +
-                                      "Support 24J    : Rp ${fmtRp(low)}\n" +
-                                      "Resistance 24J : Rp ${fmtRp(high)}\n" +
-                                      "Volume 24J     : Rp ${fmtRp(vol)}\n" +
-                                      "Spread         : ${String.format(Locale.US, "%.2f%%", spread)}\n" +
-                                      "RSI-14 (${tfParam}m)   : ${rsi.roundToInt()}\n\n" +
-                                      "Status Teknikal:\n$saran"
+                                val newsTxt = if (headlines.isNotEmpty()) headlines.joinToString("\n• ", prefix = "• ") else "Tidak ada berita menonjol."
+                                msg = "Harga: Rp ${fmtRp(lastPrice)} | RSI(${tfParam}m): ${rsi.roundToInt()}\n" +
+                                      "Support: Rp ${fmtRp(low)} | High: Rp ${fmtRp(high)}\n" +
+                                      "Vol: Rp ${fmtRp(vol)} | Spread: ${String.format(Locale.US, "%.2f%%", spread)}\n\n" +
+                                      "Berita ($nStatus - $nReason):\n$newsTxt\n\n" +
+                                      "Resiko: $riskTxt\n\nSaran: $saran"
+                                spoken = "Analisa koin $sym di harga ${lastPrice.roundToInt()} rupiah. Status berita $nStatus, $nReason. $saran. Catatan resiko: $riskTxt."
                             }
                         }
                     } catch (_: Exception) {}
                     handler.post {
-                        tvRadarInfo.text = "Selesai analisa ${sym.uppercase()}."
+                        tvRadarInfo.text = "Selesai analisa $sym."
                         val dlg = AlertDialog.Builder(this)
-                            .setTitle("Analisa ${sym.uppercase()}_IDR")
+                            .setTitle("Analisa & Berita ${sym}_IDR")
                             .setMessage(msg)
                             .setNegativeButton("Tutup", null)
                         if (lastPrice > 0) {
-                            dlg.setPositiveButton("Catat Beli") { _, _ -> openAddIndodaxPosDialog(sym.uppercase(), lastPrice) }
+                            dlg.setPositiveButton("Catat Beli") { _, _ -> openAddIndodaxPosDialog(sym, lastPrice) }
+                            dlg.setNeutralButton("🔊 Bacakan") { _, _ -> speakAdvice(spoken) }
                         }
                         dlg.show()
                     }
@@ -716,7 +957,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 indodaxPosJson = newArr.toString()
                 savePrefs()
-                scanIndodaxMarket()
+                scanIndodaxMarket(manualTrigger = false)
             }
             .setNegativeButton("Batal", null)
             .show()
@@ -725,32 +966,27 @@ class MainActivity : AppCompatActivity() {
     private fun openAddIndodaxPosDialog(prefillCoin: String, prefillPrice: Double) {
         val (tpDef, slDef) = getDefaultTpSl()
         val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(40, 20, 40, 10)
+            orientation = LinearLayout.VERTICAL; setPadding(40, 20, 40, 10)
         }
-        val etCoin = EditText(this).apply { setText(prefillCoin); hint = "Simbol koin (DOGE, BTC, SOL)" }
+        val etCoin = EditText(this).apply { setText(prefillCoin); hint = "Simbol koin (ONDO, DOGE, BTC)" }
         val etBuy = EditText(this).apply {
             if (prefillPrice > 0) setText(prefillPrice.toLong().toString())
-            hint = "Harga beli (Rp, tanpa titik)"
+            hint = "Harga beli (angka saja tanpa titik, misal: 2822)"
         }
         val etTp = EditText(this).apply { setText(tpDef.toString()); hint = "Target Take Profit (%)" }
         val etSl = EditText(this).apply { setText(slDef.toString()); hint = "Batas Stop Loss (%)" }
 
-        layout.addView(TextView(this).apply { text = "Koin:" })
-        layout.addView(etCoin)
-        layout.addView(TextView(this).apply { text = "Harga Beli (Rp):" })
-        layout.addView(etBuy)
-        layout.addView(TextView(this).apply { text = "Target Take Profit (%):" })
-        layout.addView(etTp)
-        layout.addView(TextView(this).apply { text = "Batas Stop Loss (%):" })
-        layout.addView(etSl)
+        layout.addView(TextView(this).apply { text = "Koin:" }); layout.addView(etCoin)
+        layout.addView(TextView(this).apply { text = "Harga Beli (Rp, TANPA TITIK):" }); layout.addView(etBuy)
+        layout.addView(TextView(this).apply { text = "Target Take Profit (%):" }); layout.addView(etTp)
+        layout.addView(TextView(this).apply { text = "Batas Stop Loss (%):" }); layout.addView(etSl)
 
         AlertDialog.Builder(this)
             .setTitle("Catat Beli Koin Indodax")
             .setView(layout)
             .setPositiveButton("Simpan") { _, _ ->
                 val c = etCoin.text.toString().trim().uppercase()
-                val b = etBuy.text.toString().trim().replace(",", "").toDoubleOrNull()
+                val b = etBuy.text.toString().trim().replace(".", "").replace(",", "").toDoubleOrNull()
                 val tp = etTp.text.toString().trim().toDoubleOrNull() ?: tpDef
                 val sl = etSl.text.toString().trim().toDoubleOrNull() ?: slDef
                 if (c.isNotEmpty() && b != null && b > 0) {
@@ -761,7 +997,7 @@ class MainActivity : AppCompatActivity() {
                     })
                     indodaxPosJson = arr.toString()
                     savePrefs()
-                    scanIndodaxMarket()
+                    scanIndodaxMarket(manualTrigger = false)
                 }
             }
             .setNegativeButton("Batal", null)
@@ -849,9 +1085,7 @@ class MainActivity : AppCompatActivity() {
         )
         items.forEach { (title, hex, action) ->
             val btn = Button(this).apply {
-                text = title
-                textSize = 12f
-                isAllCaps = false
+                text = title; textSize = 12f; isAllCaps = false
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 setPadding((14 * dp).toInt(), 0, (10 * dp).toInt(), 0)
                 setTextColor(Color.WHITE)
@@ -877,10 +1111,7 @@ class MainActivity : AppCompatActivity() {
         }
         etGoogleQuery = EditText(this).apply {
             hint = "Cari berita kripto / Google..."
-            setHintTextColor(Color.GRAY)
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            isSingleLine = true
+            setHintTextColor(Color.GRAY); setTextColor(Color.WHITE); textSize = 13f; isSingleLine = true
             background = makeNeonBox("#070913", "#00E5FF", 8f, dp)
             setPadding((10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt(), (6 * dp).toInt())
             layoutParams = LinearLayout.LayoutParams(0, (36 * dp).toInt(), 1f)
@@ -902,10 +1133,8 @@ class MainActivity : AppCompatActivity() {
 
         bar.addView(etGoogleQuery); bar.addView(btnGo); bar.addView(btnBack); bar.addView(btnHome)
         wvGoogle = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            webViewClient = WebViewClient()
-            webChromeClient = WebChromeClient()
+            settings.javaScriptEnabled = true; settings.domStorageEnabled = true
+            webViewClient = WebViewClient(); webChromeClient = WebChromeClient()
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
             loadUrl("https://www.google.com")
         }
@@ -1078,16 +1307,14 @@ class MainActivity : AppCompatActivity() {
                 listOf("Auto-Refresh: Mati", "Auto-Refresh: 60 Detik", "Auto-Refresh: 2 Menit"))
             setSelection(when (autoRefreshSec) { 0 -> 0; 120 -> 2; else -> 1 })
         }
-        val cbSound = CheckBox(this).apply {
-            text = "Bunyikan Alarm Sinyal Beli / TP / SL"
-            isChecked = soundAlert
-        }
+        val cbSound = CheckBox(this).apply { text = "Alarm Beep Sinyal Beli / TP / SL"; isChecked = soundAlert }
+        val cbVoice = CheckBox(this).apply { text = "Suara Otomatis Bacakan Saran Saat Scan"; isChecked = autoVoiceOnScan }
         val etApiKey = EditText(this).apply { setText(geminiApiKey); hint = "Gemini API Key (Opsional)" }
 
         layout.addView(TextView(this).apply { text = "Judul Aplikasi:" }); layout.addView(etName)
         layout.addView(TextView(this).apply { text = "Filter Minimal Volume 24 Jam:" }); layout.addView(spVol)
         layout.addView(TextView(this).apply { text = "Update Radar Otomatis:" }); layout.addView(spRef)
-        layout.addView(cbSound)
+        layout.addView(cbSound); layout.addView(cbVoice)
         layout.addView(TextView(this).apply { text = "Gemini API Key (Opsional):" }); layout.addView(etApiKey)
 
         AlertDialog.Builder(this)
@@ -1098,10 +1325,11 @@ class MainActivity : AppCompatActivity() {
                 minVolIdr = when (spVol.selectedItemPosition) { 0 -> 500_000_000.0; 2 -> 5_000_000_000.0; else -> 1_500_000_000.0 }
                 autoRefreshSec = when (spRef.selectedItemPosition) { 0 -> 0; 2 -> 120; else -> 60 }
                 soundAlert = cbSound.isChecked
+                autoVoiceOnScan = cbVoice.isChecked
                 geminiApiKey = etApiKey.text.toString().trim()
                 savePrefs()
                 tvHeader.text = headerName
-                scanIndodaxMarket()
+                scanIndodaxMarket(manualTrigger = false)
             }
             .setNegativeButton("Batal", null)
             .show()
@@ -1221,7 +1449,7 @@ class MainActivity : AppCompatActivity() {
         return try {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 7000; readTimeout = 7000
-                setRequestProperty("User-Agent", "RadarCryptoBangArie/2.2")
+                setRequestProperty("User-Agent", "RadarCryptoBangArie/2.3")
             }
             if (conn.responseCode in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else null
         } catch (_: Exception) { null }
@@ -1235,6 +1463,7 @@ class MainActivity : AppCompatActivity() {
         minVolIdr = p.getFloat("min_vol", minVolIdr.toFloat()).toDouble()
         autoRefreshSec = p.getInt("auto_ref", autoRefreshSec)
         soundAlert = p.getBoolean("sound", soundAlert)
+        autoVoiceOnScan = p.getBoolean("auto_voice", autoVoiceOnScan)
         geminiApiKey = p.getString("gemini_key", "") ?: ""
         indodaxPosJson = p.getString("indodax_pos", "[]") ?: "[]"
     }
@@ -1247,6 +1476,7 @@ class MainActivity : AppCompatActivity() {
             .putFloat("min_vol", minVolIdr.toFloat())
             .putInt("auto_ref", autoRefreshSec)
             .putBoolean("sound", soundAlert)
+            .putBoolean("auto_voice", autoVoiceOnScan)
             .putString("gemini_key", geminiApiKey)
             .putString("indodax_pos", indodaxPosJson)
             .apply()
@@ -1258,6 +1488,7 @@ class MainActivity : AppCompatActivity() {
         handler.removeCallbacksAndMessages(null)
         exoPlayer?.release()
         adView?.destroy()
+        try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
         try { toneGen?.release() } catch (_: Exception) {}
         super.onDestroy()
     }
